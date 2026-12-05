@@ -27,6 +27,14 @@ Code-review fixes over 0.7.0.
   header, without URL percent-encoding; target resolution lives in the
   unit-tested `src/server.ts`, including malformed percent escapes in userinfo.
 - Unbounded PID→cwd cache is now capped.
+- Heartbeat collection is invalidated on any focus transition, including a
+  blur/refocus while terminal metadata is pending. Blur closes the last sent
+  event immediately, without waiting for metadata or sending a second close.
+- Low fractional heartbeat rates extend the pulse merge window to the configured
+  interval plus 10 seconds (minimum 20 seconds), preventing isolated zero-duration
+  events during continuous work.
+- README now describes the focused-window timer and the need to intersect raw
+  editor events with AFK data; focus alone is not evidence of active use.
 
 ### Added
 - Windsurf mapping for distinct editor buckets.

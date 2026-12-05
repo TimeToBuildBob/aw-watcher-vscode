@@ -18,7 +18,12 @@ import { relative } from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { API, GitExtension, Repository } from './git';
-import { DEFAULT_MAX_HEARTBEATS_PER_SEC, parseMaxHeartbeatsPerSec, shouldSendHeartbeat } from './throttle';
+import {
+    DEFAULT_MAX_HEARTBEATS_PER_SEC,
+    heartbeatIntervalMs,
+    parseMaxHeartbeatsPerSec,
+    shouldSendHeartbeat,
+} from './throttle';
 import { applyAuthorization, resolveServer } from './server';
 import { sanitizeRemoteUrl } from './git-remote';
 
@@ -106,7 +111,8 @@ class ActivityWatch {
     private _maxHeartbeatsPerSec: number = DEFAULT_MAX_HEARTBEATS_PER_SEC;
     private _lastFilePath: string = '';
     private _lastHeartbeatTime: number = 0; // Date.getTime()
-    private _blurClosed: boolean = false; // closing heartbeat already sent for this blur
+    private _focusGeneration: number = 0;
+    private _lastHeartbeat: IAppEditorEvent | undefined;
     private _lastBranch: string = '';
     private _lastTerminalKey: string = '';
     private _isDebugging: boolean = false;
@@ -175,7 +181,7 @@ class ActivityWatch {
 
         // Window focus events (used to close the current event on blur)
         if (runtimeWindow.onDidChangeWindowState) {
-            runtimeWindow.onDidChangeWindowState(this._onEvent, this, subscriptions);
+            runtimeWindow.onDidChangeWindowState(this._onWindowStateChanged, this, subscriptions);
         }
 
         // Periodic heartbeat so event durations keep building via pulse
@@ -192,6 +198,7 @@ class ActivityWatch {
 
     public init() {
         const generation = ++this._initGeneration;
+        this._lastHeartbeat = undefined;
         this.loadConfigurations();
 
         if (!this._enabled) {
@@ -257,6 +264,8 @@ class ActivityWatch {
     public loadConfigurations() {
         const extConfigurations = workspace.getConfiguration('aw-watcher-vscode');
         this._maxHeartbeatsPerSec = parseMaxHeartbeatsPerSec(extConfigurations.get('maxHeartbeatsPerSec'));
+        // Include one timer tick plus scheduling slack at low configured rates.
+        this._pulseTime = Math.max(20, heartbeatIntervalMs(this._maxHeartbeatsPerSec) / 1000 + 10);
         const enabled = extConfigurations.get('enabled');
         if (typeof enabled === 'boolean') {
             this._enabled = enabled;
@@ -349,6 +358,23 @@ class ActivityWatch {
         }
     }
 
+    private _onWindowStateChanged() {
+        ++this._focusGeneration;
+        if (this._isFocused()) {
+            this._onEvent();
+        } else {
+            // Close synchronously with the last sent data, not a new asynchronous
+            // metadata lookup. A different window may already be sending into
+            // the same bucket by the time such a lookup completes.
+            const previous = this._lastHeartbeat;
+            this._lastHeartbeat = undefined;
+            if (previous && this._enabled && this._bucketCreated) {
+                this._lastHeartbeatTime = Date.now();
+                this._sendHeartbeat({ ...previous, timestamp: new Date(), duration: 0 });
+            }
+        }
+    }
+
     private _onEvent() {
         if (this._eventInFlight) {
             this._eventQueued = true;
@@ -375,28 +401,24 @@ class ActivityWatch {
             return;
         }
 
-        // Only the focused window sends heartbeats. Multiple windows share
-        // one bucket, so unfocused windows interleaving different project
-        // data breaks the server's pulse merge (#38). Exception: allow one
-        // heartbeat shortly after blur to close the current event.
-        let closingEvent = false;
-        if (this._isFocused()) {
-            this._blurClosed = false;
-        } else {
-            // One closing heartbeat per blur, sent regardless of the throttle
-            // so the event ends at the blur instead of up to 5s earlier.
-            if (this._blurClosed || this._lastHeartbeatTime === 0) {
-                return;
-            }
-            this._blurClosed = true;
-            closingEvent = true;
+        // Only the focused window collects. The focus callback sends the one
+        // closing heartbeat without waiting for terminal metadata.
+        if (!this._isFocused()) {
+            return;
         }
 
         // Create and send heartbeat
         try {
             const generation = this._initGeneration;
+            const focusGeneration = this._focusGeneration;
             const heartbeat = await this._createHeartbeat();
-            if (generation !== this._initGeneration || !this._enabled || !this._bucketCreated) {
+            if (
+                generation !== this._initGeneration ||
+                focusGeneration !== this._focusGeneration ||
+                !this._isFocused() ||
+                !this._enabled ||
+                !this._bucketCreated
+            ) {
                 return;
             }
             const current = {
@@ -407,10 +429,11 @@ class ActivityWatch {
             const last = { file: this._lastFilePath, branch: this._lastBranch, time: this._lastHeartbeatTime };
 
             // Send heartbeat if file changed, branch changed or enough time passed
-            if (closingEvent || shouldSendHeartbeat(last, current, this._maxHeartbeatsPerSec)) {
+            if (shouldSendHeartbeat(last, current, this._maxHeartbeatsPerSec)) {
                 this._lastFilePath = current.file;
                 this._lastBranch = current.branch;
                 this._lastHeartbeatTime = current.time;
+                this._lastHeartbeat = heartbeat;
                 this._sendHeartbeat(heartbeat);
             }
         } catch (err: unknown) {
@@ -488,7 +511,11 @@ class ActivityWatch {
             const termCwd = await this._resolveTerminalCwd(terminal);
             if (termCwd) {
                 data.terminal_cwd = termCwd;
-                const desc = termCwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+                const desc =
+                    termCwd
+                        .replace(/[\\/]+$/, '')
+                        .split(/[\\/]/)
+                        .pop() || '';
                 if (desc) {
                     data.terminal_description = desc;
                     data.active_terminal_label = `${terminal.name} ${desc}`;
@@ -507,7 +534,11 @@ class ActivityWatch {
                 let label = name;
                 const cwdStr = cwdList[i];
                 if (cwdStr) {
-                    const dirName = cwdStr.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+                    const dirName =
+                        cwdStr
+                            .replace(/[\\/]+$/, '')
+                            .split(/[\\/]/)
+                            .pop() || '';
                     if (dirName) {
                         label = `${name} ${dirName}`;
                     }

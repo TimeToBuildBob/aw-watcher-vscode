@@ -27,9 +27,18 @@ interface Controller {
 // This also checks the activate export rather than just the compiled file's existence.
 function harness() {
     const requests: ReturnType<typeof deferred<{ alreadyExist: boolean }>>[] = [];
-    const sent: unknown[] = [];
+    const sent: [string, number, { timestamp: Date; data: Record<string, unknown> }][] = [];
     const noop = () => ({ dispose() {} });
+    let focusListener = () => {};
+    let timer = () => {};
+    let now = Date.now();
+    let rate = 1;
     const hostWindow = {
+        state: { focused: true },
+        onDidChangeWindowState: (listener: () => void, receiver: unknown) => {
+            focusListener = () => listener.call(receiver);
+            return noop();
+        },
         createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
         onDidChangeTextEditorSelection: noop,
         onDidChangeActiveTextEditor: noop,
@@ -43,7 +52,9 @@ function harness() {
     const host = {
         window: hostWindow,
         workspace: {
-            getConfiguration: () => ({ get: (key: string) => (key === 'enabled' ? enabled : undefined) }),
+            getConfiguration: () => ({
+                get: (key: string) => (key === 'enabled' ? enabled : key === 'maxHeartbeatsPerSec' ? rate : undefined),
+            }),
             getWorkspaceFolder: () => ({ name: 'project', uri: { fsPath: '/project' } }),
         },
         env: { appName: 'Visual Studio Code' },
@@ -53,7 +64,7 @@ function harness() {
         Disposable: { from: noop },
     };
     class Client {
-        heartbeat(...args: unknown[]) {
+        heartbeat(...args: [string, number, { timestamp: Date; data: Record<string, unknown> }]) {
             sent.push(args);
             return Promise.resolve();
         }
@@ -77,7 +88,18 @@ function harness() {
             }
             return loadModule(id);
         },
-        setInterval: () => 1,
+        Date: class extends Date {
+            constructor() {
+                super(now);
+            }
+            static now() {
+                return now;
+            }
+        },
+        setInterval: (callback: () => void) => {
+            timer = callback;
+            return 1;
+        },
         clearInterval() {},
         setTimeout,
         Buffer,
@@ -92,6 +114,17 @@ function harness() {
         requests,
         sent,
         hostWindow,
+        advance: (ms: number) => {
+            now += ms;
+        },
+        setRate: (value: number) => {
+            rate = value;
+        },
+        tick: () => timer(),
+        focus: (focused: boolean) => {
+            hostWindow.state.focused = focused;
+            focusListener();
+        },
         disable: () => {
             enabled = false;
         },
@@ -153,6 +186,76 @@ describe('controller reload and heartbeat capture', () => {
         });
     }
 
+    it('closes immediately at blur and discards metadata captured before focus changed', async () => {
+        const { controller, requests, hostWindow, sent, advance, focus } = harness();
+        requests[0].resolve({ alreadyExist: true });
+        await settle();
+        await controller._collectAndSendHeartbeat();
+        assert.strictEqual(sent.length, 1);
+        const first = sent[0][2];
+        advance(2000);
+        const pid = deferred<number | undefined>();
+        hostWindow.activeTerminal = { name: 'shell', processId: pid.promise };
+        const collecting = controller._collectAndSendHeartbeat();
+        advance(250);
+        focus(false);
+        // Closing must not wait for terminal metadata or collect a different context.
+        assert.strictEqual(sent.length, 2);
+        assert.strictEqual(sent[1][2].timestamp.getTime(), first.timestamp.getTime() + 2250);
+        assert.strictEqual(sent[1][2].data, first.data);
+        pid.resolve(undefined);
+        await collecting;
+        await settle();
+        await controller._collectAndSendHeartbeat();
+        focus(false);
+        assert.strictEqual(sent.length, 2, 'only one closing heartbeat, no stale collection');
+        controller.dispose();
+    });
+
+    it('invalidates old collection even when focus returns before metadata resolves', async () => {
+        const { controller, requests, hostWindow, sent, advance, focus } = harness();
+        requests[0].resolve({ alreadyExist: true });
+        await settle();
+        const pid = deferred<number | undefined>();
+        hostWindow.activeTextEditor = {
+            document: { uri: {}, fileName: '/project/old.ts', languageId: 'typescript' },
+        };
+        hostWindow.activeTerminal = { name: 'shell', processId: pid.promise };
+        const collecting = controller._collectAndSendHeartbeat();
+        advance(1000);
+        focus(false);
+        assert.strictEqual(sent.length, 0, 'no closing heartbeat before any sent activity');
+        hostWindow.activeTerminal = undefined;
+        hostWindow.activeTextEditor.document.fileName = '/project/new.ts';
+        focus(true);
+        await settle();
+        assert.strictEqual(sent.length, 1);
+        pid.resolve(undefined);
+        await collecting;
+        assert.strictEqual(sent.length, 1, 'old focus epoch cannot send after refocus');
+        controller.dispose();
+    });
+
+    it('keeps low-rate periodic heartbeats inside the pulse merge window', async () => {
+        const { controller, requests, sent, advance, setRate, tick } = harness();
+        setRate(0.02);
+        controller.init();
+        requests[1].resolve({ alreadyExist: true });
+        await settle();
+        await controller._collectAndSendHeartbeat();
+        for (let i = 0; i < 10; i++) {
+            advance(5000);
+            tick();
+            await settle();
+        }
+        assert.strictEqual(sent.length, 2);
+        const gapSeconds = (sent[1][2].timestamp.getTime() - sent[0][2].timestamp.getTime()) / 1000;
+        assert.strictEqual(gapSeconds, 50);
+        assert.ok(sent[1][1] > gapSeconds, 'pulse must bridge low-rate heartbeat gaps');
+        assert.strictEqual(JSON.stringify(sent[0][2].data), JSON.stringify(sent[1][2].data));
+        controller.dispose();
+    });
+
     it('does not attribute an unversioned active file to another repository', async () => {
         const { controller, hostWindow } = harness();
         hostWindow.activeTextEditor = {
@@ -176,12 +279,12 @@ describe('controller reload and heartbeat capture', () => {
     });
 
     it('timestamps activity before waiting for terminal metadata', async () => {
-        const { controller, hostWindow } = harness();
+        const { controller, hostWindow, advance } = harness();
         const pid = deferred<number | undefined>();
         hostWindow.activeTerminal = { name: 'shell', processId: pid.promise };
         const heartbeat = controller._createHeartbeat();
         const captureCompleted = Date.now();
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        advance(1000);
         pid.resolve(undefined);
         assert.ok((await heartbeat).timestamp.getTime() <= captureCompleted);
         controller.dispose();

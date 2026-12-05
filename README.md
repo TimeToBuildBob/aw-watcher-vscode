@@ -23,10 +23,17 @@ Currently VS Code extensions don't support getting file/project names for non-ed
 
 ## Editor activity and total VS Code time
 
-This watcher records editor activity when the active text editor or its selection
-changes. Keeping VS Code focused does not continuously send editor heartbeats.
-Typing in the integrated terminal or interacting with a sidebar can therefore be
-missing from the editor bucket. That bucket is not a total of all VS Code usage.
+This watcher sends heartbeats when the active editor or selection changes, on
+terminal/debug events, and every five seconds while the window is focused
+(subject to the configured rate limit). One closing heartbeat is sent on blur.
+The periodic heartbeat keeps file/project durations growing while you read or
+think without moving the cursor. **Focus alone also keeps raw editor events
+growing while you are idle**: intersect this bucket with `aw-watcher-afk` data
+when querying active time. The editor bucket does not detect AFK itself.
+
+Terminal and sidebar interactions can retain the last active text editor's file
+and project; this is context, not proof of which pane you used. This bucket is
+not a precise total of all VS Code usage or per-terminal input time.
 
 For total application usage, keep your window watcher and `aw-watcher-afk` running.
 In ActivityWatch's **Activity** view, select the correct host and date, then look
@@ -72,7 +79,7 @@ Use this in case VS Code has been started before the AW server.
 
 This extension adds the following settings:
 
-- `aw-watcher-vscode.maxHeartbeatsPerSec`: Controls the maximum number of heartbeats sent per second. Fractional values are allowed (e.g. `0.5` sends one heartbeat every 2 seconds).
+- `aw-watcher-vscode.maxHeartbeatsPerSec`: Limits repeated heartbeats for the same file and branch. Fractional values are allowed (e.g. `0.5` permits one every 2 seconds); file/branch changes and the closing heartbeat bypass this limit. The periodic timer checks every 5 seconds, so the rate is an upper bound, not a send schedule. At low rates the pulse merge window grows to cover the configured interval plus 10 seconds (minimum 20 seconds), so a setting such as `0.02` still builds continuous durations. This wider window can also bridge short gaps; use AFK filtering for active-time queries.
 - `aw-watcher-vscode.enabled`: Enable or disable the ActivityWatch editor watcher (default: `true`).
 - `aw-watcher-vscode.serverUrl`: Optional ActivityWatch server URL. Leave empty to use the default (`http://127.0.0.1:5600`).
 - `aw-watcher-vscode.authUser` / `aw-watcher-vscode.authPassword`: Optional HTTP Basic Auth credentials, for servers behind an nginx reverse proxy with `auth_basic`. Change takes effect after the **Reload ActivityWatch** command (or a window reload). Sent as an `Authorization` header.
