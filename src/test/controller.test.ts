@@ -256,6 +256,26 @@ describe('controller reload and heartbeat capture', () => {
         controller.dispose();
     });
 
+    it('starts and closes each focused episode even inside a low-rate throttle interval', async () => {
+        const { controller, requests, sent, advance, setRate, focus } = harness();
+        setRate(0.02);
+        controller.init();
+        requests[1].resolve({ alreadyExist: true });
+        await settle();
+        await controller._collectAndSendHeartbeat();
+        advance(10_000);
+        focus(false);
+        advance(10_000);
+        focus(true);
+        await settle();
+        assert.strictEqual(sent.length, 3, 'refocus starts a new episode without throttling');
+        advance(20_000);
+        focus(false);
+        assert.strictEqual(sent.length, 4, 'the second focused episode also closes');
+        assert.strictEqual(sent[3][2].timestamp.getTime() - sent[2][2].timestamp.getTime(), 20_000);
+        controller.dispose();
+    });
+
     it('does not attribute an unversioned active file to another repository', async () => {
         const { controller, hostWindow } = harness();
         hostWindow.activeTextEditor = {

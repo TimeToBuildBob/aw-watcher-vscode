@@ -428,8 +428,8 @@ class ActivityWatch {
             };
             const last = { file: this._lastFilePath, branch: this._lastBranch, time: this._lastHeartbeatTime };
 
-            // Send heartbeat if file changed, branch changed or enough time passed
-            if (shouldSendHeartbeat(last, current, this._maxHeartbeatsPerSec)) {
+            // Start each focused episode immediately, then throttle repeats.
+            if (!this._lastHeartbeat || shouldSendHeartbeat(last, current, this._maxHeartbeatsPerSec)) {
                 this._lastFilePath = current.file;
                 this._lastBranch = current.branch;
                 this._lastHeartbeatTime = current.time;
