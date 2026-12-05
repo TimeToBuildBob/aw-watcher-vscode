@@ -394,7 +394,11 @@ class ActivityWatch {
 
         // Create and send heartbeat
         try {
+            const generation = this._initGeneration;
             const heartbeat = await this._createHeartbeat();
+            if (generation !== this._initGeneration || !this._enabled || !this._bucketCreated) {
+                return;
+            }
             const current = {
                 file: heartbeat.data.file,
                 branch: String(heartbeat.data.branch),
@@ -652,14 +656,11 @@ class ActivityWatch {
         // Resolve the repository of the active file so multi-repo windows
         // report the right branch (#41)
         const fileUri = this._getActiveFileUri();
-        if (fileUri && this._git.getRepository) {
-            const repo = this._git.getRepository(fileUri);
-            if (repo) {
-                return repo.state.HEAD?.name;
-            }
+        if (fileUri) {
+            return this._git.getRepository?.(fileUri)?.state.HEAD?.name;
         }
 
-        // Fall back to the first repository
+        // Fall back to the first repository only when no file is active.
         return this._git.repositories[0]?.state?.HEAD?.name;
     }
 
@@ -670,10 +671,9 @@ class ActivityWatch {
 
         let repo: Repository | undefined;
         const fileUri = this._getActiveFileUri();
-        if (fileUri && this._git.getRepository) {
-            repo = this._git.getRepository(fileUri) || undefined;
-        }
-        if (!repo) {
+        if (fileUri) {
+            repo = this._git.getRepository?.(fileUri) || undefined;
+        } else {
             repo = this._git.repositories[0];
         }
         if (!repo) {

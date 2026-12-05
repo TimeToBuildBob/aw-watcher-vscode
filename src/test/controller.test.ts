@@ -18,6 +18,8 @@ interface Controller {
     init(): void;
     dispose(): void;
     _bucketCreated: boolean;
+    _git?: unknown;
+    _collectAndSendHeartbeat(): Promise<void>;
     _createHeartbeat(): Promise<{ timestamp: Date; data: Record<string, string> }>;
 }
 
@@ -25,12 +27,14 @@ interface Controller {
 // This also checks the activate export rather than just the compiled file's existence.
 function harness() {
     const requests: ReturnType<typeof deferred<{ alreadyExist: boolean }>>[] = [];
+    const sent: unknown[] = [];
     const noop = () => ({ dispose() {} });
     const hostWindow = {
         createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
         onDidChangeTextEditorSelection: noop,
         onDidChangeActiveTextEditor: noop,
         showErrorMessage: noop,
+        activeTextEditor: undefined as { document: { uri: object; fileName: string; languageId: string } } | undefined,
         activeTerminal: undefined as
             { name: string; processId?: Promise<number | undefined>; shellIntegration?: { cwd: string } } | undefined,
         terminals: [] as { name: string; shellIntegration: { cwd: string } }[],
@@ -38,7 +42,10 @@ function harness() {
     let enabled = true;
     const host = {
         window: hostWindow,
-        workspace: { getConfiguration: () => ({ get: (key: string) => (key === 'enabled' ? enabled : undefined) }) },
+        workspace: {
+            getConfiguration: () => ({ get: (key: string) => (key === 'enabled' ? enabled : undefined) }),
+            getWorkspaceFolder: () => ({ name: 'project', uri: { fsPath: '/project' } }),
+        },
         env: { appName: 'Visual Studio Code' },
         debug: { onDidStartDebugSession: noop, onDidTerminateDebugSession: noop },
         extensions: { getExtension: () => undefined },
@@ -46,6 +53,10 @@ function harness() {
         Disposable: { from: noop },
     };
     class Client {
+        heartbeat(...args: unknown[]) {
+            sent.push(args);
+            return Promise.resolve();
+        }
         ensureBucket() {
             const request = deferred<{ alreadyExist: boolean }>();
             requests.push(request);
@@ -79,6 +90,7 @@ function harness() {
     return {
         controller,
         requests,
+        sent,
         hostWindow,
         disable: () => {
             enabled = false;
@@ -119,6 +131,47 @@ describe('controller reload and heartbeat capture', () => {
         requests[0].resolve({ alreadyExist: true });
         await settle();
         assert.strictEqual(controller._bucketCreated, false);
+        controller.dispose();
+    });
+
+    for (const disableOnReload of [false, true]) {
+        it(`drops in-flight metadata after reload (disabled=${disableOnReload})`, async () => {
+            const { controller, requests, hostWindow, disable, sent } = harness();
+            requests[0].resolve({ alreadyExist: true });
+            await settle();
+            const pid = deferred<number | undefined>();
+            hostWindow.activeTerminal = { name: 'shell', processId: pid.promise };
+            const collecting = controller._collectAndSendHeartbeat();
+            if (disableOnReload) {
+                disable();
+            }
+            controller.init();
+            pid.resolve(undefined);
+            await collecting;
+            assert.strictEqual(sent.length, 0);
+            controller.dispose();
+        });
+    }
+
+    it('does not attribute an unversioned active file to another repository', async () => {
+        const { controller, hostWindow } = harness();
+        hostWindow.activeTextEditor = {
+            document: { uri: {}, fileName: '/project/example.ts', languageId: 'typescript' },
+        };
+        controller._git = {
+            getRepository: () => null,
+            repositories: [
+                {
+                    state: {
+                        HEAD: { name: 'other-branch' },
+                        remotes: [{ name: 'origin', fetchUrl: 'https://example.com/other.git' }],
+                    },
+                },
+            ],
+        };
+        const { data } = await controller._createHeartbeat();
+        assert.strictEqual(data.branch, 'unknown');
+        assert.strictEqual(data.git_remote, undefined);
         controller.dispose();
     });
 
