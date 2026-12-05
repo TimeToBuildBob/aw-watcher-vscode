@@ -23,8 +23,9 @@ Code-review fixes over 0.7.0.
 - Overlapping `_onEvent` runs (async terminal lookups) could send duplicate
   or out-of-order heartbeats; overlapping calls now collapse into one
   trailing rerun.
-- Basic Auth credentials with special characters were double-encoded in the
-  server URL; URL building moved to a unit-tested `src/server.ts`.
+- Basic Auth credentials with special characters are encoded directly into the
+  header, without URL percent-encoding; target resolution lives in the
+  unit-tested `src/server.ts`, including malformed percent escapes in userinfo.
 - Unbounded PID→cwd cache is now capped.
 
 ### Added
@@ -82,7 +83,9 @@ v0.6.0 fetch-based stack.
 ## 0.6.0
 
 ### Changed
-- **Node 18+ required** (for global `fetch` support in `aw-client-js`).
+- `aw-client-js` now requires global `fetch` in VS Code's bundled runtime.
+  The current source-build toolchain requires Node 22.13+ (22.x) or 24+;
+  this is separate from the installed extension's runtime requirement.
 - Bumped `engines.vscode` from `^1.23.0` to `^1.85.0` (matches current stable VS Code).
 - Bumped `typescript` from `4.1.x` to `5.6.x`; compiled output target is now `es2022`.
 - Replaced deprecated `tslint` with `eslint` + `@typescript-eslint`.

@@ -42,6 +42,13 @@ describe('server target', () => {
         });
     });
 
+    it('keeps malformed percent escapes out of the request URL', () => {
+        assert.deepStrictEqual(resolveServer('http://u%zz:p%zz@example.com', '', ''), {
+            baseURL: 'http://example.com',
+            authorization: basic('u%zz', 'p%zz'),
+        });
+    });
+
     it('prefers the dedicated settings over serverUrl userinfo', () => {
         const target = resolveServer('http://old:old@example.com', 'user', 'pass');
         assert.strictEqual(target.baseURL, 'http://example.com');
@@ -78,6 +85,15 @@ describe('Basic Auth on the wire', () => {
         applyAuthorization(client, target.authorization);
         await client.getInfo();
         assert.deepStrictEqual(seen, [basic('user', 'pass')]);
+    });
+
+    it('malformed percent escapes still authenticate without leaking into fetch URLs', async () => {
+        const port = (server.address() as AddressInfo).port;
+        const target = resolveServer(`http://user:p%zz@127.0.0.1:${port}`, '', '');
+        const client = new AWClient('test', { baseURL: target.baseURL });
+        applyAuthorization(client, target.authorization);
+        await client.getInfo();
+        assert.deepStrictEqual(seen, [basic('user', 'p%zz')]);
     });
 
     it('credentials in serverUrl no longer make fetch throw', async () => {

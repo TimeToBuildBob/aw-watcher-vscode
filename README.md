@@ -42,7 +42,9 @@ including the alternatives for Wayland.
 
 ## Requirements
 
-This extension requires ActivityWatch to be running on your machine.
+- VS Code `1.85.0` or later (the extension runs on the editor's bundled Node runtime).
+- A running ActivityWatch server (the extension connects to `http://127.0.0.1:5600` by default).
+- To build from source: Node `22.13+` on the 22.x line, or Node `24+`, as required by the locked development dependencies.
 
 ## VS Code-compatible editors
 
@@ -76,12 +78,6 @@ This extension adds the following settings:
 - `aw-watcher-vscode.authUser` / `aw-watcher-vscode.authPassword`: Optional HTTP Basic Auth credentials, for servers behind an nginx reverse proxy with `auth_basic`. Change takes effect after the **Reload ActivityWatch** command (or a window reload). Sent as an `Authorization` header.
 
 `serverUrl`, `authUser` and `authPassword` are machine-scoped: they are read from user (or remote machine) settings only, never from a workspace's `.vscode/settings.json`, and are restricted in untrusted workspaces. Otherwise a cloned repository could redirect your heartbeats and credentials to another host.
-
-## Requirements
-
-- VS Code `1.85.0` or later.
-- Node `20.19` or later (only needed if you build the extension from source).
-- A running ActivityWatch server (the extension connects to `http://127.0.0.1:5600` by default).
 
 ## Development
 
@@ -117,13 +113,9 @@ If you are running ActivityWatch on your Windows machine but work in VS Code ins
 #### Temporary Solution
 This can be accomplished by locating the "PORTS" view under `View > Open View > Ports` and selecting `Add Port`, then typing in `5600` (no quotes). This auto-forwards the WSL subnet's localhost port 5600 to your Windows machine's `localhost:5600`.
 
-#### Permanent Solution
-With the solution above it is necessary to repeat the step for each VS Code workspace you open. To permanently forward port `5600` to localhost instead:
+#### Network safety
 
-1. Open PowerShell on your Windows machine with admin privileges and run:
-    - `netsh interface portproxy add v4tov4 listenport=5600 connectport=5600 connectaddress=*`
-
-    - <b>NOTE:</b> If `connectaddress` is set to the WSL IP address rather than `*`, aw-server may fail to start because the port is already bound.
+Do not create a wildcard `netsh portproxy` listener for port `5600`: ActivityWatch's local server has no authentication, and listening on all interfaces can expose your activity history to the LAN. `connectaddress=*` is not a supported forwarding target. Network setup depends on the WSL networking mode; prefer the editor's per-workspace forwarding above rather than a persistent host-wide listener.
 
 ## Contributors
 
@@ -156,7 +148,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full release history. Highlights:
 
 ### 0.6.0
 
- - **Node 20.19+ required** (uses global `fetch` from the new `aw-client-js`).
+ - The new `aw-client-js` uses global `fetch` in VS Code's bundled runtime. For the current source-build Node requirement, see [Requirements](#requirements).
  - Bumped `engines.vscode` to `^1.85.0` and `typescript` to `5.6.x`.
  - Replaced `tslint` with `eslint`; added `prettier` and a GitHub Actions CI workflow.
  - Updated `aw-client-js` to its current master (drops `axios`).

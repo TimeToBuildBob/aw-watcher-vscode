@@ -14,7 +14,7 @@
     },
     "engines": {
         "vscode": "^1.85.0",
-        "node": ">=20.19"
+        "node": "^22.13.0 || >=24"
     },
     "categories": [
         "Other"

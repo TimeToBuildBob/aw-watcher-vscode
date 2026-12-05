@@ -13,6 +13,15 @@ function basicAuthorization(user: string, password: string): string {
     return `Basic ${Buffer.from(`${user}:${password}`, 'utf-8').toString('base64')}`;
 }
 
+function decodeUserinfo(value: string): string {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        // A literal percent is valid URL userinfo, even when it is not an escape.
+        return value;
+    }
+}
+
 /**
  * Resolve the AW server target from the `serverUrl` / `authUser` /
  * `authPassword` settings.
@@ -35,8 +44,8 @@ export function resolveServer(serverUrl: unknown, authUser: unknown, authPasswor
         const parsed = new URL(base);
         if (parsed.username || parsed.password) {
             if (!user || !password) {
-                user = decodeURIComponent(parsed.username);
-                password = decodeURIComponent(parsed.password);
+                user = decodeUserinfo(parsed.username);
+                password = decodeUserinfo(parsed.password);
             }
             parsed.username = '';
             parsed.password = '';

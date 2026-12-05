@@ -99,6 +99,7 @@ class ActivityWatch {
         eventType: string;
     };
     private _bucketCreated: boolean = false;
+    private _initGeneration: number = 0;
 
     // Heartbeat handling
     private _pulseTime: number = 20;
@@ -190,6 +191,7 @@ class ActivityWatch {
     }
 
     public init() {
+        const generation = ++this._initGeneration;
         this.loadConfigurations();
 
         if (!this._enabled) {
@@ -214,6 +216,9 @@ class ActivityWatch {
         this._client
             .ensureBucket(this._bucket.id, this._bucket.eventType, this._bucket.hostName)
             .then((res) => {
+                if (generation !== this._initGeneration) {
+                    return;
+                }
                 if (res.alreadyExist) {
                     this._log(`Bucket ${this._bucket.id} already exists`);
                 } else {
@@ -222,6 +227,9 @@ class ActivityWatch {
                 this._bucketCreated = true;
             })
             .catch((err) => {
+                if (generation !== this._initGeneration) {
+                    return;
+                }
                 this._handleError(
                     "Couldn't create Bucket. Please make sure the server is running properly and then run the [Reload ActivityWatch] command.",
                     true
@@ -418,6 +426,7 @@ class ActivityWatch {
     }
 
     private async _createHeartbeat(): Promise<IAppEditorEvent> {
+        const timestamp = new Date();
         const editor = window.activeTextEditor;
         const projectPath = this._getProjectFolder();
         const projectName = this._getProjectName();
@@ -475,7 +484,7 @@ class ActivityWatch {
             const termCwd = await this._resolveTerminalCwd(terminal);
             if (termCwd) {
                 data.terminal_cwd = termCwd;
-                const desc = termCwd.split('/').pop() || termCwd.split('\\').pop() || '';
+                const desc = termCwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
                 if (desc) {
                     data.terminal_description = desc;
                     data.active_terminal_label = `${terminal.name} ${desc}`;
@@ -494,7 +503,7 @@ class ActivityWatch {
                 let label = name;
                 const cwdStr = cwdList[i];
                 if (cwdStr) {
-                    const dirName = cwdStr.split('/').pop() || cwdStr.split('\\').pop() || '';
+                    const dirName = cwdStr.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
                     if (dirName) {
                         label = `${name} ${dirName}`;
                     }
@@ -515,7 +524,7 @@ class ActivityWatch {
         }
 
         return {
-            timestamp: new Date(),
+            timestamp,
             duration: 0,
             data: data as unknown as IAppEditorEvent['data'],
         };
