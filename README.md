@@ -80,7 +80,7 @@ This extension adds the following settings:
 ## Requirements
 
 - VS Code `1.85.0` or later.
-- Node `18` or later (only needed if you build the extension from source).
+- Node `20.19` or later (only needed if you build the extension from source).
 - A running ActivityWatch server (the extension connects to `http://127.0.0.1:5600` by default).
 
 ## Development
@@ -156,7 +156,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full release history. Highlights:
 
 ### 0.6.0
 
- - **Node 18+ required** (uses global `fetch` from the new `aw-client-js`).
+ - **Node 20.19+ required** (uses global `fetch` from the new `aw-client-js`).
  - Bumped `engines.vscode` to `^1.85.0` and `typescript` to `5.6.x`.
  - Replaced `tslint` with `eslint`; added `prettier` and a GitHub Actions CI workflow.
  - Updated `aw-client-js` to its current master (drops `axios`).

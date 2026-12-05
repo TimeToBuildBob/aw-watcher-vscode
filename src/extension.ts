@@ -105,6 +105,7 @@ class ActivityWatch {
     private _maxHeartbeatsPerSec: number = DEFAULT_MAX_HEARTBEATS_PER_SEC;
     private _lastFilePath: string = '';
     private _lastHeartbeatTime: number = 0; // Date.getTime()
+    private _blurClosed: boolean = false; // closing heartbeat already sent for this blur
     private _lastBranch: string = '';
     private _lastTerminalKey: string = '';
     private _isDebugging: boolean = false;
@@ -196,6 +197,10 @@ class ActivityWatch {
             this._bucketCreated = false;
             return;
         }
+
+        // The new client has no bucket yet: hold heartbeats until ensureBucket
+        // resolves instead of sending them through it as soon as Reload runs.
+        this._bucketCreated = false;
 
         // (Re)create client so serverUrl/auth changes apply on Reload
         const server = resolveServer(this._serverUrl, this._authUser, this._authPassword);
@@ -366,11 +371,17 @@ class ActivityWatch {
         // one bucket, so unfocused windows interleaving different project
         // data breaks the server's pulse merge (#38). Exception: allow one
         // heartbeat shortly after blur to close the current event.
-        if (!this._isFocused()) {
-            const timeSinceLast = new Date().getTime() - this._lastHeartbeatTime;
-            if (this._lastHeartbeatTime > 0 && timeSinceLast > 2000) {
+        let closingEvent = false;
+        if (this._isFocused()) {
+            this._blurClosed = false;
+        } else {
+            // One closing heartbeat per blur, sent regardless of the throttle
+            // so the event ends at the blur instead of up to 5s earlier.
+            if (this._blurClosed || this._lastHeartbeatTime === 0) {
                 return;
             }
+            this._blurClosed = true;
+            closingEvent = true;
         }
 
         // Create and send heartbeat
@@ -384,7 +395,7 @@ class ActivityWatch {
             const last = { file: this._lastFilePath, branch: this._lastBranch, time: this._lastHeartbeatTime };
 
             // Send heartbeat if file changed, branch changed or enough time passed
-            if (shouldSendHeartbeat(last, current, this._maxHeartbeatsPerSec)) {
+            if (closingEvent || shouldSendHeartbeat(last, current, this._maxHeartbeatsPerSec)) {
                 this._lastFilePath = current.file;
                 this._lastBranch = current.branch;
                 this._lastHeartbeatTime = current.time;
@@ -526,7 +537,12 @@ class ActivityWatch {
                 new Promise<undefined>((r) => setTimeout(() => r(undefined), 500)),
             ]);
             if (pid !== undefined) {
-                return await this._getTerminalCwd(pid);
+                // lsof keeps running (and fills the cache) after the race is
+                // lost, so a slow lookup only costs this heartbeat its cwd.
+                return await Promise.race([
+                    this._getTerminalCwd(pid),
+                    new Promise<string>((r) => setTimeout(() => r(''), 500)),
+                ]);
             }
         } catch {
             // processId lookup failed: continue without cwd
