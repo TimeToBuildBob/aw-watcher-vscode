@@ -5,6 +5,21 @@
 Code-review fixes over 0.7.0.
 
 ### Fixed
+- Basic Auth: credentials were embedded in the base URL, which Node's `fetch`
+  rejects, so no request could succeed. They are now sent as an
+  `Authorization` header (credentials typed into `serverUrl` are moved there
+  too), verified against a local server with the real client.
+- Heartbeat `data` no longer carries fast-changing fields (cursor position,
+  `lines_in_file`, git dirty count, open files, terminal count, window focus):
+  every change broke ActivityWatch heartbeat merging and produced
+  zero-duration events instead of extending the current one.
+- `serverUrl`, `authUser` and `authPassword` are machine-scoped and listed in
+  `restrictedConfigurations`, so a cloned workspace cannot redirect heartbeats
+  or credentials in Restricted Mode.
+- Terminal cwd lookup via `lsof` is asynchronous and negative results are
+  cached; the extension host is no longer blocked for up to 2 s per terminal.
+- Credentials embedded in the git remote URL (CI tokens) are stripped before
+  the remote is stored in a heartbeat.
 - Overlapping `_onEvent` runs (async terminal lookups) could send duplicate
   or out-of-order heartbeats; overlapping calls now collapse into one
   trailing rerun.
@@ -38,8 +53,8 @@ v0.6.0 fetch-based stack.
 - `workspace` heartbeat field from the `.code-workspace` name (PR #36).
 - Distinct client/bucket names for Cursor, VSCodium, Antigravity (PR #50).
 - `authUser` / `authPassword` settings for HTTP Basic Auth behind an nginx
-  reverse proxy (PR #51, adapted: credentials ride in the server URL since
-  the fetch-based client has no axios instance).
+  reverse proxy (PR #51, adapted: credentials are sent as a Basic `Authorization` header
+  since the fetch-based client has no axios instance).
 - `untrustedWorkspaces` support declaration (PR #40).
 - README: editor-vs-total-time explanation (PR #54), WSL port-forwarding
   notes (PR #37), compatible-editor buckets (PR #50).

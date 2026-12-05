@@ -11,11 +11,13 @@ The source code is available at https://github.com/ActivityWatch/aw-watcher-vsco
 Sends following data to ActivityWatch:
 - current project name and file name (plus path relative to the project root)
 - programming language
-- current Git branch, uncommitted change count, and remote URL
+- current Git branch and remote URL (credentials embedded in the remote are removed)
 - workspace name (from the `.code-workspace` file)
 - editor name (VS Code, Cursor, VSCodium, …)
 - active terminal name and working directory
-- cursor position, debug session state, and open editors
+- debug session state
+
+Fast-changing values (cursor position, open files, uncommitted change count, window focus) are deliberately not sent: ActivityWatch only merges consecutive heartbeats whose data is identical, so each change would start a new near-zero-duration event instead of extending the current one.
 
 Currently VS Code extensions don't support getting file/project names for non-editable files, therefore this results in the value "unknown" for those properties. (For instance when opening logo.png this happens)
 
@@ -71,7 +73,9 @@ This extension adds the following settings:
 - `aw-watcher-vscode.maxHeartbeatsPerSec`: Controls the maximum number of heartbeats sent per second. Fractional values are allowed (e.g. `0.5` sends one heartbeat every 2 seconds).
 - `aw-watcher-vscode.enabled`: Enable or disable the ActivityWatch editor watcher (default: `true`).
 - `aw-watcher-vscode.serverUrl`: Optional ActivityWatch server URL. Leave empty to use the default (`http://127.0.0.1:5600`).
-- `aw-watcher-vscode.authUser` / `aw-watcher-vscode.authPassword`: Optional HTTP Basic Auth credentials, for servers behind an nginx reverse proxy with `auth_basic`. Change takes effect after the **Reload ActivityWatch** command (or a window reload).
+- `aw-watcher-vscode.authUser` / `aw-watcher-vscode.authPassword`: Optional HTTP Basic Auth credentials, for servers behind an nginx reverse proxy with `auth_basic`. Change takes effect after the **Reload ActivityWatch** command (or a window reload). Sent as an `Authorization` header.
+
+`serverUrl`, `authUser` and `authPassword` are machine-scoped: they are read from user (or remote machine) settings only, never from a workspace's `.vscode/settings.json`, and are restricted in untrusted workspaces. Otherwise a cloned repository could redirect your heartbeats and credentials to another host.
 
 ## Requirements
 

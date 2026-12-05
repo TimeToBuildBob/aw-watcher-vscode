@@ -14,11 +14,15 @@ import {
 } from 'vscode';
 import { AWClient, IAppEditorEvent } from '../aw-client-js/src/aw-client';
 import { hostname } from 'os';
-import { basename, relative } from 'path';
-import { execFileSync } from 'child_process';
+import { relative } from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { API, GitExtension, Repository } from './git';
 import { DEFAULT_MAX_HEARTBEATS_PER_SEC, parseMaxHeartbeatsPerSec, shouldSendHeartbeat } from './throttle';
-import { buildBaseUrl } from './server';
+import { applyAuthorization, resolveServer } from './server';
+import { sanitizeRemoteUrl } from './git-remote';
+
+const execFileAsync = promisify(execFile);
 
 // The `vscode` npm type declarations in this project are old (1.x), while
 // terminal runtimes (activeTerminal, terminals, shellIntegration) and
@@ -194,10 +198,12 @@ class ActivityWatch {
         }
 
         // (Re)create client so serverUrl/auth changes apply on Reload
+        const server = resolveServer(this._serverUrl, this._authUser, this._authPassword);
         this._client = new AWClient(this._bucket.clientName, {
             testing: false,
-            baseURL: this._buildBaseUrl(),
+            baseURL: server.baseURL,
         });
+        applyAuthorization(this._client, server.authorization);
 
         // Create new Bucket (if not existing)
         this._client
@@ -256,15 +262,6 @@ class ActivityWatch {
         }
     }
 
-    // Resolve the AW server base URL (pure helper in server.ts, unit tested).
-    // Custom host/port setups are covered by the serverUrl setting
-    // (fixes #27). Basic Auth credentials are embedded in the URL since
-    // the fetch-based aw-client-js has no axios instance for header
-    // injection.
-    private _buildBaseUrl(): string {
-        return buildBaseUrl(this._serverUrl, this._authUser, this._authPassword);
-    }
-
     public dispose() {
         if (this._heartbeatTimer) {
             clearInterval(this._heartbeatTimer);
@@ -278,39 +275,43 @@ class ActivityWatch {
     }
 
     // Resolve cwd for a terminal PID via lsof. The terminal's processId is
-    // its shell PID, so lsof on it gives the cwd directly. Results are
-    // cached briefly (10s TTL). Unavailable on web/Windows: returns ''.
-    private _getTerminalCwd(pid: number): string {
+    // its shell PID, so lsof on it gives the cwd directly. Async so a slow
+    // lookup (macOS lsof can take hundreds of ms) never blocks the extension
+    // host. Both hits and misses are cached briefly (10s TTL): a shell in `/`
+    // or one lsof can't read would otherwise re-spawn lsof on every heartbeat.
+    // Unavailable on web/Windows: returns ''.
+    private async _getTerminalCwd(pid: number): Promise<string> {
         const cached = this._pidCwdCache.get(pid);
-        const now = Date.now();
-        if (cached && now - cached.time < 10000) {
+        if (cached && Date.now() - cached.time < 10000) {
             return cached.cwd;
         }
 
+        let cwd = '';
         try {
-            const lsofOut = execFileSync('lsof', ['-p', String(pid), '-Fn'], {
+            const { stdout } = await execFileAsync('lsof', ['-p', String(pid), '-Fn'], {
                 timeout: 2000,
                 encoding: 'utf-8',
-            }) as string;
-            const lines = lsofOut.split('\n');
+            });
+            const lines = stdout.split('\n');
             for (let i = 0; i < lines.length; i++) {
                 if (lines[i] === 'fcwd' && i + 1 < lines.length && lines[i + 1].startsWith('n')) {
-                    const cwd = lines[i + 1].substring(1);
-                    if (cwd && cwd !== '/' && !cwd.startsWith('/dev')) {
-                        // Bound the cache: PIDs churn, entries are TTL-checked.
-                        if (this._pidCwdCache.size > 200) {
-                            this._pidCwdCache.clear();
-                        }
-                        this._pidCwdCache.set(pid, { cwd, time: now });
-                        return cwd;
+                    const candidate = lines[i + 1].substring(1);
+                    if (candidate && candidate !== '/' && !candidate.startsWith('/dev')) {
+                        cwd = candidate;
                     }
+                    break;
                 }
             }
         } catch {
-            // lsof missing/denied (Windows, sandboxed env): no cwd.
+            // lsof missing/denied/timed out (Windows, sandboxed env): no cwd.
         }
 
-        return '';
+        // Bound the cache: PIDs churn, entries are TTL-checked.
+        if (this._pidCwdCache.size > 200) {
+            this._pidCwdCache.clear();
+        }
+        this._pidCwdCache.set(pid, { cwd, time: Date.now() });
+        return cwd;
     }
 
     private _onTerminalEvent() {
@@ -436,20 +437,10 @@ class ActivityWatch {
             }
         }
 
-        // Cursor position
-        if (editor && editor.selection) {
-            data.cursor_line = editor.selection.active.line + 1;
-            data.cursor_col = editor.selection.active.character + 1;
-            data.lines_in_file = editor.document.lineCount;
-        }
-
         // Git status, resolved per-file so multi-repo windows report the
         // repo of the active file instead of repositories[0] (#41)
         const gitInfo = this._getGitInfo();
         if (gitInfo) {
-            if (gitInfo.dirty_count !== undefined) {
-                data.git_dirty_count = gitInfo.dirty_count;
-            }
             if (gitInfo.remote_url) {
                 data.git_remote = gitInfo.remote_url;
             }
@@ -462,13 +453,6 @@ class ActivityWatch {
             if (session) {
                 data.debug_type = session.type;
             }
-        }
-
-        // Open editors (filenames only, for context)
-        const openEditors = this._getOpenEditorFiles();
-        if (openEditors.length > 0) {
-            data.open_files = openEditors.join(';');
-            data.open_file_count = openEditors.length;
         }
 
         // Active terminal: name plus cwd resolved via shellIntegration,
@@ -491,7 +475,6 @@ class ActivityWatch {
         // All terminals, labelled with their cwd project for context.
         // Resolved concurrently so one hung lookup can't stall the rest.
         const terminals = runtimeWindow.terminals || [];
-        data.terminal_count = terminals.length;
         if (terminals.length > 0) {
             const cwdList = await Promise.all(terminals.map((t) => this._resolveTerminalCwd(t)));
             const termLabels: string[] = [];
@@ -513,9 +496,6 @@ class ActivityWatch {
                 data.terminal_names = termLabels.join(';');
             }
         }
-
-        // Window focus state
-        data.is_focused = this._isFocused();
 
         // Multi-root workspace folder names
         const folders = workspace.workspaceFolders;
@@ -546,7 +526,7 @@ class ActivityWatch {
                 new Promise<undefined>((r) => setTimeout(() => r(undefined), 500)),
             ]);
             if (pid !== undefined) {
-                return this._getTerminalCwd(pid);
+                return await this._getTerminalCwd(pid);
             }
         } catch {
             // processId lookup failed: continue without cwd
@@ -658,7 +638,7 @@ class ActivityWatch {
         return this._git.repositories[0]?.state?.HEAD?.name;
     }
 
-    private _getGitInfo(): { dirty_count?: number; remote_url?: string } | null {
+    private _getGitInfo(): { remote_url?: string } | null {
         if (!this._git || !this._git.repositories.length) {
             return null;
         }
@@ -675,34 +655,16 @@ class ActivityWatch {
             return null;
         }
 
-        const result: { dirty_count?: number; remote_url?: string } = {};
+        const result: { remote_url?: string } = {};
 
         const state = repo.state;
-        result.dirty_count = (state.workingTreeChanges?.length || 0) + (state.indexChanges?.length || 0);
-
         const origin = state.remotes?.find((r) => r.name === 'origin');
         if (origin?.fetchUrl) {
-            let url = origin.fetchUrl;
-            // Normalize scp-style SSH URLs: git@github.com:org/repo.git
-            const sshMatch = url.match(/git@([^:]+):(.+?)(?:\.git)?$/);
-            if (sshMatch) {
-                url = `${sshMatch[1]}/${sshMatch[2]}`;
-            }
-            result.remote_url = url;
+            // Credentials embedded in the remote must never reach a heartbeat.
+            result.remote_url = sanitizeRemoteUrl(origin.fetchUrl);
         }
 
         return result;
-    }
-
-    private _getOpenEditorFiles(): string[] {
-        const files: string[] = [];
-        for (const editor of window.visibleTextEditors) {
-            const path = editor.document.fileName;
-            if (path) {
-                files.push(basename(path));
-            }
-        }
-        return files;
     }
 
     private _handleError(err: string, isCritical = false): undefined {
