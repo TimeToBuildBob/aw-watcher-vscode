@@ -108,6 +108,8 @@ class ActivityWatch {
 
     // Heartbeat handling
     private _pulseTime: number = 20;
+    private _inputTimeout: number = 180; // seconds, matching aw-watcher-afk
+    private _lastInput: number = Date.now(); // Date.getTime()
     private _maxHeartbeatsPerSec: number = DEFAULT_MAX_HEARTBEATS_PER_SEC;
     private _lastFilePath: string = '';
     private _lastHeartbeatTime: number = 0; // Date.getTime()
@@ -147,8 +149,18 @@ class ActivityWatch {
 
         // subscribe to VS Code Events
         const subscriptions: Disposable[] = [];
-        window.onDidChangeTextEditorSelection(this._onEvent, this, subscriptions);
-        window.onDidChangeActiveTextEditor(this._onEvent, this, subscriptions);
+        window.onDidChangeTextEditorSelection(this._onInput, this, subscriptions);
+        window.onDidChangeActiveTextEditor(this._onInput, this, subscriptions);
+        window.onDidChangeTextEditorVisibleRanges(
+            (event) => {
+                // Not the output panel, which scrolls by itself.
+                if (event.textEditor === window.activeTextEditor) {
+                    this._onInput();
+                }
+            },
+            this,
+            subscriptions
+        );
 
         // Terminal events (runtime APIs, guarded for older hosts)
         if (runtimeWindow.onDidChangeActiveTerminal) {
@@ -165,7 +177,7 @@ class ActivityWatch {
         debug.onDidStartDebugSession(
             () => {
                 this._isDebugging = true;
-                this._onEvent();
+                this._onInput();
             },
             this,
             subscriptions
@@ -173,7 +185,7 @@ class ActivityWatch {
         debug.onDidTerminateDebugSession(
             () => {
                 this._isDebugging = false;
-                this._onEvent();
+                this._onInput();
             },
             this,
             subscriptions
@@ -185,11 +197,19 @@ class ActivityWatch {
         }
 
         // Periodic heartbeat so event durations keep building via pulse
-        // merge while the user works without switching editors. Only the
-        // focused window sends (see _onEvent focus guard).
+        // merge while the user reads or thinks. Only the focused window sends
+        // (see _onEvent focus guard), and only for a while after the last
+        // input: ActivityWatch adds up these events as they are, so a window
+        // left in front would otherwise count as work until it loses focus.
         this._heartbeatTimer = setInterval(() => {
-            if (this._isFocused()) {
+            if (!this._isFocused()) {
+                return;
+            }
+            if (Date.now() - this._lastInput <= this._inputTimeout * 1000) {
                 this._onEvent();
+            } else {
+                // The event has ended, so there is none to close on blur.
+                this._lastHeartbeat = undefined;
             }
         }, 5000);
 
@@ -354,14 +374,14 @@ class ActivityWatch {
 
         if (termKey !== this._lastTerminalKey) {
             this._lastTerminalKey = termKey;
-            this._onEvent();
+            this._onInput();
         }
     }
 
     private _onWindowStateChanged() {
         ++this._focusGeneration;
         if (this._isFocused()) {
-            this._onEvent();
+            this._onInput();
         } else {
             // Close synchronously with the last sent data, not a new asynchronous
             // metadata lookup. A different window may already be sending into
@@ -373,6 +393,12 @@ class ActivityWatch {
                 this._sendHeartbeat({ ...previous, timestamp: new Date(), duration: 0 });
             }
         }
+    }
+
+    // Something the user did, as opposed to the timer.
+    private _onInput() {
+        this._lastInput = Date.now();
+        this._onEvent();
     }
 
     private _onEvent() {
@@ -455,7 +481,7 @@ class ActivityWatch {
     private async _createHeartbeat(): Promise<IAppEditorEvent> {
         const timestamp = new Date();
         const editor = window.activeTextEditor;
-        const projectPath = this._getProjectFolder();
+        const projectUri = this._getProjectFolder();
         const projectName = this._getProjectName();
         const filePath = this._getFilePath();
         const branch = this._getCurrentBranch() || 'unknown';
@@ -466,7 +492,8 @@ class ActivityWatch {
         const data: Record<string, string | number | boolean> = {
             editor: env.appName || 'VS Code',
             language: this._getFileLanguage() || (isTerminal ? 'terminal' : 'unknown'),
-            project: projectPath || 'unknown',
+            // uri.path has forward slashes on Windows too: the web UI shows what follows the last one
+            project: projectUri?.path || 'unknown',
             file: filePath || (projectName ? `${projectName} (terminal)` : 'unknown'),
             branch: branch,
         };
@@ -477,8 +504,8 @@ class ActivityWatch {
         }
 
         // File path relative to the project root
-        if (filePath && projectPath) {
-            const relPath = relative(projectPath, filePath);
+        if (filePath && projectUri) {
+            const relPath = relative(projectUri.fsPath, filePath);
             if (relPath && !relPath.startsWith('..')) {
                 data.relative_path = relPath;
             }
@@ -635,13 +662,13 @@ class ActivityWatch {
         return workspaceFolder.name;
     }
 
-    private _getProjectFolder(): string | undefined {
+    private _getProjectFolder(): Uri | undefined {
         const fileUri = this._getActiveFileUri();
         if (!fileUri) {
             // Fall back to the first workspace folder (e.g. terminal active)
             const folders = workspace.workspaceFolders;
             if (folders && folders.length > 0) {
-                return folders[0].uri.fsPath;
+                return folders[0].uri;
             }
             return undefined;
         }
@@ -649,7 +676,7 @@ class ActivityWatch {
         if (!workspaceFolder) {
             return undefined;
         }
-        return workspaceFolder.uri.fsPath;
+        return workspaceFolder.uri;
     }
 
     private _getActiveFileUri(): Uri | undefined {

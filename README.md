@@ -27,9 +27,11 @@ This watcher sends heartbeats when the active editor or selection changes, on
 terminal/debug events, and every five seconds while the window is focused
 (subject to the configured rate limit). One closing heartbeat is sent on blur.
 The periodic heartbeat keeps file/project durations growing while you read or
-think without moving the cursor. **Focus alone also keeps raw editor events
-growing while you are idle**: intersect this bucket with `aw-watcher-afk` data
-when querying active time. The editor bucket does not detect AFK itself.
+think without moving the cursor. It stops three minutes after your last input in
+the window (typing, moving the cursor, scrolling, switching editor or terminal),
+the same limit `aw-watcher-afk` uses, so a window you left in front does not
+count as work. VS Code does not tell extensions about typing in a terminal, so
+longer stretches of terminal work show up in your window watcher only.
 
 Terminal and sidebar interactions can retain the last active text editor's file
 and project; this is context, not proof of which pane you used. This bucket is

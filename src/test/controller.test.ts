@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import { readFileSync } from 'fs';
-import { join } from 'path';
+import { join, win32 } from 'path';
 import { createRequire } from 'module';
 import { runInNewContext } from 'vm';
 
@@ -25,11 +25,12 @@ interface Controller {
 
 // Load the real compiled controller with only its host/network boundaries stubbed.
 // This also checks the activate export rather than just the compiled file's existence.
-function harness() {
+function harness(projectUri = { path: '/project', fsPath: '/project' }) {
     const requests: ReturnType<typeof deferred<{ alreadyExist: boolean }>>[] = [];
     const sent: [string, number, { timestamp: Date; data: Record<string, unknown> }][] = [];
     const noop = () => ({ dispose() {} });
     let focusListener = () => {};
+    let scrollListener = (_event: { textEditor: unknown }) => {};
     let timer = () => {};
     let now = Date.now();
     let rate = 1;
@@ -42,6 +43,10 @@ function harness() {
         createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
         onDidChangeTextEditorSelection: noop,
         onDidChangeActiveTextEditor: noop,
+        onDidChangeTextEditorVisibleRanges: (listener: (event: { textEditor: unknown }) => void, receiver: unknown) => {
+            scrollListener = (event) => listener.call(receiver, event);
+            return noop();
+        },
         showErrorMessage: noop,
         activeTextEditor: undefined as { document: { uri: object; fileName: string; languageId: string } } | undefined,
         activeTerminal: undefined as
@@ -49,13 +54,14 @@ function harness() {
         terminals: [] as { name: string; shellIntegration: { cwd: string } }[],
     };
     let enabled = true;
+    const project = { name: 'project', uri: projectUri };
     const host = {
         window: hostWindow,
         workspace: {
             getConfiguration: () => ({
                 get: (key: string) => (key === 'enabled' ? enabled : key === 'maxHeartbeatsPerSec' ? rate : undefined),
             }),
-            getWorkspaceFolder: () => ({ name: 'project', uri: { fsPath: '/project' } }),
+            getWorkspaceFolder: () => project,
         },
         env: { appName: 'Visual Studio Code' },
         debug: { onDidStartDebugSession: noop, onDidTerminateDebugSession: noop },
@@ -85,6 +91,9 @@ function harness() {
             }
             if (id.includes('aw-client')) {
                 return { AWClient: Client };
+            }
+            if (id === 'path' && project.uri.fsPath.includes('\\')) {
+                return win32;
             }
             return loadModule(id);
         },
@@ -121,6 +130,7 @@ function harness() {
             rate = value;
         },
         tick: () => timer(),
+        scroll: (textEditor: unknown) => scrollListener({ textEditor }),
         focus: (focused: boolean) => {
             hostWindow.state.focused = focused;
             focusListener();
@@ -273,6 +283,54 @@ describe('controller reload and heartbeat capture', () => {
         focus(false);
         assert.strictEqual(sent.length, 4, 'the second focused episode also closes');
         assert.strictEqual(sent[3][2].timestamp.getTime() - sent[2][2].timestamp.getTime(), 20_000);
+        controller.dispose();
+    });
+
+    it('stops counting three minutes after the last input', async () => {
+        const { controller, requests, hostWindow, sent, advance, tick, focus, scroll } = harness();
+        const wait = async (seconds: number) => {
+            for (let i = 0; i < seconds; i += 5) {
+                advance(5000);
+                tick();
+                await settle();
+            }
+        };
+        const editor = { document: { uri: {}, fileName: '/project/a.ts', languageId: 'typescript' } };
+        hostWindow.activeTextEditor = editor;
+        requests[0].resolve({ alreadyExist: true });
+        await settle();
+        await wait(3600);
+        const lengthOf = (events: typeof sent) =>
+            (events[events.length - 1][2].timestamp.getTime() - events[0][2].timestamp.getTime()) / 1000;
+        assert.strictEqual(lengthOf(sent), 175, 'an hour in front of an open file is not an hour of work');
+
+        focus(false);
+        const before = sent.length;
+        assert.strictEqual(before, 36, 'an event that ended long ago is not closed again on blur');
+
+        focus(true);
+        await settle();
+        await wait(150);
+        scroll(editor);
+        await wait(150);
+        scroll({}); // the output panel, which scrolls by itself
+        await wait(3600);
+        assert.strictEqual(
+            lengthOf(sent.slice(before)),
+            330,
+            'scrolling the open file counts, the output panel does not'
+        );
+        controller.dispose();
+    });
+
+    it('keeps the project a path with forward slashes on Windows', async () => {
+        const { controller, hostWindow } = harness({ path: '/c:/Users/x/proj', fsPath: 'c:\\Users\\x\\proj' });
+        hostWindow.activeTextEditor = {
+            document: { uri: {}, fileName: 'c:\\Users\\x\\proj\\src\\a.ts', languageId: 'typescript' },
+        };
+        const { data } = await controller._createHeartbeat();
+        assert.strictEqual(data.project, '/c:/Users/x/proj');
+        assert.strictEqual(data.relative_path, 'src\\a.ts');
         controller.dispose();
     });
 

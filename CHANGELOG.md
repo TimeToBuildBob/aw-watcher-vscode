@@ -5,6 +5,10 @@
 Code-review fixes over 0.7.0.
 
 ### Fixed
+- A window left in front no longer counts as work until it loses focus: the
+  periodic heartbeat stops three minutes after the last input.
+- `project` is again a path with forward slashes on Windows, as in 0.5.0, so
+  old and new events of a project add up and the web UI shows its name.
 - Basic Auth: credentials were embedded in the base URL, which Node's `fetch`
   rejects, so no request could succeed. They are now sent as an
   `Authorization` header (credentials typed into `serverUrl` are moved there
