@@ -1,9 +1,17 @@
 .vscode/**
 .vscode-test/**
 out/test/**
+out/src/test/**
 out/**/*.map
 src/**
 .gitignore
+.gitattributes
+.eslintrc.json
+.eslintignore
+.prettierrc.json
+.vscode-test.js
 tsconfig.json
 vsc-extension-quickstart.md
 tslint.json
+.github/**
+.eslintrc.json
