@@ -31,6 +31,8 @@ function harness() {
     const noop = () => ({ dispose() {} });
     let focusListener = () => {};
     let timer = () => {};
+    const retries = new Map<number, () => void>();
+    const errors: string[] = [];
     let now = Date.now();
     let rate = 1;
     const hostWindow = {
@@ -42,7 +44,7 @@ function harness() {
         createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
         onDidChangeTextEditorSelection: noop,
         onDidChangeActiveTextEditor: noop,
-        showErrorMessage: noop,
+        showErrorMessage: (message: string) => errors.push(message),
         activeTextEditor: undefined as { document: { uri: object; fileName: string; languageId: string } } | undefined,
         activeTerminal: undefined as
             { name: string; processId?: Promise<number | undefined>; shellIntegration?: { cwd: string } } | undefined,
@@ -101,7 +103,11 @@ function harness() {
             return 1;
         },
         clearInterval() {},
-        setTimeout,
+        setTimeout: (callback: () => void) => {
+            retries.set(retries.size + 1, callback);
+            return retries.size;
+        },
+        clearTimeout: (id: number) => retries.delete(id),
         Buffer,
         URL,
     });
@@ -113,6 +119,8 @@ function harness() {
         controller,
         requests,
         sent,
+        errors,
+        retries,
         hostWindow,
         advance: (ms: number) => {
             now += ms;
@@ -155,6 +163,34 @@ describe('controller reload and heartbeat capture', () => {
         await settle();
         assert.strictEqual(controller._bucketCreated, true);
         controller.dispose();
+    });
+
+    it('connects by itself when the server starts later, showing one error', async () => {
+        const { controller, requests, errors, retries } = harness();
+        for (const attempt of [0, 1]) {
+            requests[attempt].reject(new Error('connection refused'));
+            await settle();
+            assert.strictEqual(controller._bucketCreated, false);
+            [...retries.values()].pop()!();
+        }
+        requests[2].resolve({ alreadyExist: false });
+        await settle();
+        assert.strictEqual(controller._bucketCreated, true);
+        assert.strictEqual(errors.length, 1);
+        controller.dispose();
+    });
+
+    it('stops looking for the server after reload or dispose', async () => {
+        const { controller, requests, retries } = harness();
+        requests[0].reject(new Error('connection refused'));
+        await settle();
+        assert.strictEqual(retries.size, 1);
+        controller.init();
+        assert.strictEqual(retries.size, 0);
+        controller.dispose();
+        requests[1].reject(new Error('connection refused'));
+        await settle();
+        assert.strictEqual(retries.size, 0);
     });
 
     it('does not re-enable bucket readiness after disabling on reload', async () => {

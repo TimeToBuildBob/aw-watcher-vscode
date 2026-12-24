@@ -73,7 +73,7 @@ To install this extension, search for aw-watcher-vscode in the Extensions sideba
 
 #### Reload ActivityWatch
 
-Use this in case VS Code has been started before the AW server.
+Connects again right away and applies changed server settings. If the server was not running when VS Code started, the extension looks for it every 30 seconds by itself.
 
 ## Extension Settings
 

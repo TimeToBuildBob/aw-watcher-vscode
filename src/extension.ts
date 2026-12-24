@@ -91,6 +91,9 @@ function activityWatchClientName(): string {
     return 'aw-watcher-vscode';
 }
 
+// How often to look for a server that could not be reached
+const CONNECT_RETRY_MS = 30_000;
+
 class ActivityWatch {
     private _disposable: Disposable;
     private _client!: AWClient;
@@ -105,6 +108,7 @@ class ActivityWatch {
     };
     private _bucketCreated: boolean = false;
     private _initGeneration: number = 0;
+    private _connectTimer: ReturnType<typeof setTimeout> | undefined;
 
     // Heartbeat handling
     private _pulseTime: number = 20;
@@ -198,6 +202,7 @@ class ActivityWatch {
 
     public init() {
         const generation = ++this._initGeneration;
+        clearTimeout(this._connectTimer);
         this._lastHeartbeat = undefined;
         this.loadConfigurations();
 
@@ -219,7 +224,13 @@ class ActivityWatch {
         });
         applyAuthorization(this._client, server.authorization);
 
-        // Create new Bucket (if not existing)
+        this._ensureBucket(generation);
+        this.initGit().then((res) => (this._git = res));
+    }
+
+    // Create new Bucket (if not existing). The server may still be starting
+    // (both launched at login), so keep trying, but show the error only once.
+    private _ensureBucket(generation: number, isRetry = false) {
         this._client
             .ensureBucket(this._bucket.id, this._bucket.eventType, this._bucket.hostName)
             .then((res) => {
@@ -237,14 +248,16 @@ class ActivityWatch {
                 if (generation !== this._initGeneration) {
                     return;
                 }
-                this._handleError(
-                    "Couldn't create Bucket. Please make sure the server is running properly and then run the [Reload ActivityWatch] command.",
-                    true
-                );
+                if (!isRetry) {
+                    this._handleError(
+                        "Couldn't connect to the ActivityWatch server. Tracking starts by itself once the server is running.",
+                        true
+                    );
+                }
                 this._bucketCreated = false;
                 this._log(`Error creating bucket: ${err instanceof Error ? err.message : String(err)}`);
+                this._connectTimer = setTimeout(() => this._ensureBucket(generation, true), CONNECT_RETRY_MS);
             });
-        this.initGit().then((res) => (this._git = res));
     }
 
     private async initGit() {
@@ -288,6 +301,8 @@ class ActivityWatch {
         if (this._heartbeatTimer) {
             clearInterval(this._heartbeatTimer);
         }
+        ++this._initGeneration;
+        clearTimeout(this._connectTimer);
         this._disposable.dispose();
     }
 

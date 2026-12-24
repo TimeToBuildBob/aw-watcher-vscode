@@ -5,6 +5,8 @@
 Code-review fixes over 0.7.0.
 
 ### Fixed
+- Tracking starts by itself when the ActivityWatch server comes up after VS Code:
+  the extension looks for it every 30 s and shows the error once.
 - Basic Auth: credentials were embedded in the base URL, which Node's `fetch`
   rejects, so no request could succeed. They are now sent as an
   `Authorization` header (credentials typed into `serverUrl` are moved there
