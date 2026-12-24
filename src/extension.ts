@@ -494,7 +494,7 @@ class ActivityWatch {
             language: this._getFileLanguage() || (isTerminal ? 'terminal' : 'unknown'),
             // uri.path has forward slashes on Windows too: the web UI shows what follows the last one
             project: projectUri?.path || 'unknown',
-            file: filePath || (projectName ? `${projectName} (terminal)` : 'unknown'),
+            file: filePath || (isTerminal && projectName ? `${projectName} (terminal)` : 'unknown'),
             branch: branch,
         };
 

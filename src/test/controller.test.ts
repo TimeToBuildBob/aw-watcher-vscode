@@ -62,6 +62,7 @@ function harness(projectUri = { path: '/project', fsPath: '/project' }) {
                 get: (key: string) => (key === 'enabled' ? enabled : key === 'maxHeartbeatsPerSec' ? rate : undefined),
             }),
             getWorkspaceFolder: () => project,
+            workspaceFolders: undefined as (typeof project)[] | undefined,
         },
         env: { appName: 'Visual Studio Code' },
         debug: { onDidStartDebugSession: noop, onDidTerminateDebugSession: noop },
@@ -125,6 +126,9 @@ function harness(projectUri = { path: '/project', fsPath: '/project' }) {
         hostWindow,
         advance: (ms: number) => {
             now += ms;
+        },
+        setFolders: (folders: (typeof project)[]) => {
+            host.workspace.workspaceFolders = folders;
         },
         setRate: (value: number) => {
             rate = value;
@@ -331,6 +335,20 @@ describe('controller reload and heartbeat capture', () => {
         const { data } = await controller._createHeartbeat();
         assert.strictEqual(data.project, '/c:/Users/x/proj');
         assert.strictEqual(data.relative_path, 'src\\a.ts');
+        controller.dispose();
+    });
+
+    it('says terminal only when there is one', async () => {
+        const { controller, hostWindow, setFolders } = harness();
+        setFolders([{ name: 'project', uri: { path: '/project', fsPath: '/project' } }]);
+        // A picture, the settings, or the moment between two files
+        let { data } = await controller._createHeartbeat();
+        assert.strictEqual(data.file, 'unknown');
+        assert.strictEqual(data.project, '/project');
+        hostWindow.activeTerminal = { name: 'shell' };
+        ({ data } = await controller._createHeartbeat());
+        assert.strictEqual(data.file, 'project (terminal)');
+        assert.strictEqual(data.language, 'terminal');
         controller.dispose();
     });
 
