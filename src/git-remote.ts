@@ -26,7 +26,8 @@ export function sanitizeRemoteUrl(url: string): string {
         }
         return parsed.toString();
     } catch {
-        // Not a parseable URL: drop anything that looks like `user[:pass]@`.
-        return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/\s]*@/i, '$1');
+        // Not a parseable URL: drop anything that looks like `user[:pass]@`, up to the
+        // last `@` before the host (a password may contain `@`).
+        return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/\s]*@/i, '$1');
     }
 }

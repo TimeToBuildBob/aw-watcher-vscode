@@ -29,6 +29,6 @@ describe('sanitizeRemoteUrl', () => {
     });
 
     it('does not echo credentials from an unparseable URL', () => {
-        assert.ok(!sanitizeRemoteUrl('user:tok@en@not a url').includes('tok'));
+        assert.strictEqual(sanitizeRemoteUrl('user:tok@en@not a url'), 'not a url');
     });
 });

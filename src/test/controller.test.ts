@@ -57,7 +57,7 @@ function harness() {
             getConfiguration: () => ({
                 get: (key: string) => (key === 'enabled' ? enabled : key === 'maxHeartbeatsPerSec' ? rate : undefined),
             }),
-            getWorkspaceFolder: () => ({ name: 'project', uri: { fsPath: '/project' } }),
+            getWorkspaceFolder: () => ({ name: 'project', uri: { fsPath: '/project', path: '/project' } }),
         },
         env: { appName: 'Visual Studio Code' },
         debug: { onDidStartDebugSession: noop, onDidTerminateDebugSession: noop },

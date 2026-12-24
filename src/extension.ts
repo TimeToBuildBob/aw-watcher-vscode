@@ -323,6 +323,14 @@ class ActivityWatch {
             return cached.cwd;
         }
 
+        // In Remote-SSH/WSL/containers the extension runs locally while the
+        // terminal's PID belongs to the remote host: lsof would read an
+        // unrelated local process.
+        // `remoteName` is newer than the bundled vscode typings.
+        if ((env as { remoteName?: string }).remoteName) {
+            return '';
+        }
+
         let cwd = '';
         try {
             const { stdout } = await execFileAsync('lsof', ['-p', String(pid), '-Fn'], {
@@ -482,7 +490,7 @@ class ActivityWatch {
             editor: env.appName || 'VS Code',
             language: this._getFileLanguage() || (isTerminal ? 'terminal' : 'unknown'),
             project: projectPath || 'unknown',
-            file: filePath || (projectName ? `${projectName} (terminal)` : 'unknown'),
+            file: filePath || (isTerminal && projectName ? `${projectName} (terminal)` : 'unknown'),
             branch: branch,
         };
 
@@ -656,7 +664,7 @@ class ActivityWatch {
             // Fall back to the first workspace folder (e.g. terminal active)
             const folders = workspace.workspaceFolders;
             if (folders && folders.length > 0) {
-                return folders[0].uri.fsPath;
+                return folders[0].uri.path;
             }
             return undefined;
         }
@@ -664,7 +672,7 @@ class ActivityWatch {
         if (!workspaceFolder) {
             return undefined;
         }
-        return workspaceFolder.uri.fsPath;
+        return workspaceFolder.uri.path;
     }
 
     private _getActiveFileUri(): Uri | undefined {
