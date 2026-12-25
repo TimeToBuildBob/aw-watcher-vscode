@@ -27,9 +27,10 @@ This watcher sends heartbeats when the active editor or selection changes, on
 terminal/debug events, and every five seconds while the window is focused
 (subject to the configured rate limit). One closing heartbeat is sent on blur.
 The periodic heartbeat keeps file/project durations growing while you read or
-think without moving the cursor. **Focus alone also keeps raw editor events
-growing while you are idle**: intersect this bucket with `aw-watcher-afk` data
-when querying active time. The editor bucket does not detect AFK itself.
+think without moving the cursor. It pauses while `aw-watcher-afk` on the same
+computer says that you are away. That takes a few minutes to notice, and without
+that watcher focus alone keeps the events growing: for exact active time,
+intersect this bucket with `aw-watcher-afk` data.
 
 Terminal and sidebar interactions can retain the last active text editor's file
 and project; this is context, not proof of which pane you used. This bucket is

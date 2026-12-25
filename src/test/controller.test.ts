@@ -31,6 +31,9 @@ function harness() {
     const noop = () => ({ dispose() {} });
     let focusListener = () => {};
     let timer = () => {};
+    // What the AFK watcher's bucket holds; undefined: there is no such bucket
+    let afk: (() => { timestamp: Date; duration: number; data: { status: string } }[]) | undefined;
+    const asked: string[] = [];
     const retries = new Map<number, () => void>();
     const errors: string[] = [];
     let now = Date.now();
@@ -69,6 +72,10 @@ function harness() {
         heartbeat(...args: [string, number, { timestamp: Date; data: Record<string, unknown> }]) {
             sent.push(args);
             return Promise.resolve();
+        }
+        getEvents(bucket: string) {
+            asked.push(bucket);
+            return afk ? Promise.resolve(afk()) : Promise.reject(new Error('404'));
         }
         ensureBucket() {
             const request = deferred<{ alreadyExist: boolean }>();
@@ -132,6 +139,14 @@ function harness() {
         focus: (focused: boolean) => {
             hostWindow.state.focused = focused;
             focusListener();
+        },
+        asked,
+        // The AFK watcher said `status`, last `age` seconds ago
+        afkWatcher: (status: string, age = 5) => {
+            afk = () => [{ timestamp: new Date(now - (age + 600) * 1000), duration: 600, data: { status } }];
+        },
+        emptyAfkBucket: () => {
+            afk = () => [];
         },
         disable: () => {
             enabled = false;
@@ -290,6 +305,58 @@ describe('controller reload and heartbeat capture', () => {
         assert.ok(sent[1][1] > gapSeconds, 'pulse must bridge low-rate heartbeat gaps');
         assert.strictEqual(JSON.stringify(sent[0][2].data), JSON.stringify(sent[1][2].data));
         controller.dispose();
+    });
+
+    // Seconds covered by the periodic heartbeats while `minutes` pass
+    async function pass(h: ReturnType<typeof harness>, minutes: number) {
+        const before = h.sent.length;
+        for (let i = 0; i < minutes * 12; i++) {
+            h.advance(5000);
+            h.tick();
+            await settle();
+        }
+        return (h.sent.length - before) * 5;
+    }
+
+    async function connected() {
+        const h = harness();
+        h.requests[0].resolve({ alreadyExist: true });
+        await settle();
+        return h;
+    }
+
+    it('pauses the periodic heartbeat while the user is away, and goes on after', async () => {
+        const h = await connected();
+        h.afkWatcher('not-afk');
+        assert.strictEqual(await pass(h, 10), 600);
+        h.afkWatcher('afk');
+        const away = await pass(h, 60);
+        assert.ok(away <= 30, `an hour away counted ${away} s`);
+        h.afkWatcher('not-afk');
+        assert.ok((await pass(h, 10)) >= 570);
+        assert.ok(h.asked.length <= 161, `asked ${h.asked.length} times in 80 minutes`);
+        assert.ok(h.asked.every((bucket) => bucket.startsWith('aw-watcher-afk_')));
+        h.controller.dispose();
+    });
+
+    it('still sends at once when the user does something while marked as away', async () => {
+        const h = await connected();
+        h.afkWatcher('afk');
+        await pass(h, 5);
+        const before = h.sent.length;
+        await h.controller._collectAndSendHeartbeat();
+        assert.strictEqual(h.sent.length, before + 1);
+        h.controller.dispose();
+    });
+
+    it('counts focused time without a working AFK watcher', async () => {
+        const h = await connected();
+        assert.strictEqual(await pass(h, 10), 600, 'no bucket');
+        h.emptyAfkBucket();
+        assert.strictEqual(await pass(h, 10), 600, 'empty bucket');
+        h.afkWatcher('afk', 3600);
+        assert.strictEqual(await pass(h, 10), 600, 'the watcher stopped an hour ago');
+        h.controller.dispose();
     });
 
     it('starts and closes each focused episode even inside a low-rate throttle interval', async () => {

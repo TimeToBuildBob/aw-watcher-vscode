@@ -94,6 +94,12 @@ function activityWatchClientName(): string {
 // How often to look for a server that could not be reached
 const CONNECT_RETRY_MS = 30_000;
 
+// How often the periodic heartbeat asks whether the user is at the computer
+const AWAY_CHECK_MS = 30_000;
+// The AFK watcher extends its last event every few seconds while it runs. An
+// older one says nothing about now: the watcher was stopped or has crashed.
+const AFK_EVENT_MAX_AGE_MS = 60_000;
+
 class ActivityWatch {
     private _disposable: Disposable;
     private _client!: AWClient;
@@ -130,6 +136,8 @@ class ActivityWatch {
     // Cache PID -> cwd for terminals without shellIntegration
     private _pidCwdCache: Map<number, { cwd: string; time: number }> = new Map();
     private _heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+    private _away: boolean = false;
+    private _awayCheckedAt: number = 0;
 
     // _onEvent is async and awaits terminal lookups; overlapping VS Code
     // events must not run the send path concurrently (duplicate/out-of-order
@@ -191,11 +199,7 @@ class ActivityWatch {
         // Periodic heartbeat so event durations keep building via pulse
         // merge while the user works without switching editors. Only the
         // focused window sends (see _onEvent focus guard).
-        this._heartbeatTimer = setInterval(() => {
-            if (this._isFocused()) {
-                this._onEvent();
-            }
-        }, 5000);
+        this._heartbeatTimer = setInterval(() => void this._onTimer(), 5000);
 
         this._disposable = Disposable.from(...subscriptions);
     }
@@ -309,6 +313,34 @@ class ActivityWatch {
     private _isFocused(): boolean {
         // Default to focused when the API is unavailable (older hosts).
         return runtimeWindow.state?.focused ?? true;
+    }
+
+    // A window keeps the focus when its user leaves, so the timer stops while
+    // they are away. Typing, clicking and switching files still send at once.
+    private async _onTimer() {
+        if (!this._enabled || !this._bucketCreated || !this._isFocused()) {
+            return;
+        }
+        if (Date.now() - this._awayCheckedAt >= AWAY_CHECK_MS) {
+            this._awayCheckedAt = Date.now();
+            this._away = await this._isUserAway();
+        }
+        if (!this._away) {
+            this._onEvent();
+        }
+    }
+
+    // Ask the AFK watcher: it sees all input, while VS Code's own
+    // `window.state.active` misses typing in panels such as an agent chat.
+    // Without an answer the user counts as present.
+    private async _isUserAway(): Promise<boolean> {
+        try {
+            const [last] = await this._client.getEvents(`aw-watcher-afk_${this._bucket.hostName}`, { limit: 1 });
+            const end = last.timestamp.getTime() + (last.duration ?? 0) * 1000;
+            return last.data.status === 'afk' && Date.now() - end < AFK_EVENT_MAX_AGE_MS;
+        } catch {
+            return false;
+        }
     }
 
     // Resolve cwd for a terminal PID via lsof. The terminal's processId is
