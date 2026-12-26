@@ -81,7 +81,9 @@ first release tag so that the tagged commit contains it.
 
 The workflow lints, runs the extension-host tests, and packages one VSIX. Two
 independent jobs publish that same artifact to Visual Studio Marketplace and
-Open VSX. Configure repository secrets `VSCE_PAT` (permission to publish as
+Open VSX. Publishers are installed from the committed lockfile with install
+scripts disabled, before the steps that receive publishing tokens. Configure
+repository secrets `VSCE_PAT` (permission to publish as
 `activitywatch` on Marketplace) and `OVSX_PAT` (permission to publish in the
 `activitywatch` Open VSX namespace). Do not put tokens in issues or commits.
 Missing tokens fail only the affected store job, with a named-secret message.

@@ -52,9 +52,13 @@ jobs:
       matrix:
         store: [marketplace, open-vsx]
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22.13.0'
+          cache: npm
+      - name: Install locked publishers without publishing credentials
+        run: npm ci --ignore-scripts
       - uses: actions/download-artifact@v4
         with:
           name: extension-vsix
@@ -64,11 +68,11 @@ jobs:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
           test -n "$VSCE_PAT" || { echo 'Set the VSCE_PAT repository secret.' >&2; exit 1; }
-          npx --yes @vscode/vsce@2.32.0 publish --packagePath aw-watcher-vscode.vsix --skip-duplicate
+          npx --no-install vsce publish --packagePath aw-watcher-vscode.vsix --skip-duplicate
       - name: Publish to Open VSX
         if: matrix.store == 'open-vsx'
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
           test -n "$OVSX_PAT" || { echo 'Set the OVSX_PAT repository secret.' >&2; exit 1; }
-          npx --yes ovsx@1.5.0 publish aw-watcher-vscode.vsix --skip-duplicate
+          npx --no-install ovsx publish aw-watcher-vscode.vsix --skip-duplicate
