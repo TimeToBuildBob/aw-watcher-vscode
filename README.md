@@ -8,14 +8,16 @@ The source code is available at https://github.com/ActivityWatch/aw-watcher-vsco
 
 ## Features
 
+**New since 0.5.0:** besides the file, project and language you work in, this extension now also records the names and folders of all your open terminals, whether you are debugging, and the address of your Git remote. To turn the extension off, set `aw-watcher-vscode.enabled` to `false` and run the command **Reload ActivityWatch**; there is no separate switch for these details.
+
 Sends following data to ActivityWatch:
 - current project name and file name (plus path relative to the project root)
 - programming language
 - current Git branch and remote URL (credentials embedded in the remote are removed)
 - workspace name (from the `.code-workspace` file)
 - editor name (VS Code, Cursor, VSCodium, …)
-- active terminal name and working directory
-- debug session state
+- the names of all open terminals and the folders they are in (the full path for the active one)
+- whether a debug session is running, and its type (such as `python`)
 
 Fast-changing values (cursor position, open files, uncommitted change count, window focus) are deliberately not sent: ActivityWatch only merges consecutive heartbeats whose data is identical, so each change would start a new near-zero-duration event instead of extending the current one.
 
