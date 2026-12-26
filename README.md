@@ -72,6 +72,23 @@ streams do not overlap:
 
 To install this extension, search for aw-watcher-vscode in the Extensions sidebar in VS Code, and install the one with ActivityWatch as the publisher name. And that's it, if Activity Watch was running, it should detect this vs-code watcher automatically. Give it some time to have some data to display and it should show in the ActivityWatch Timeline and Activity sections soon.
 
+## Publishing (maintainers)
+
+`.github/workflows/publish.yml` runs for pushed `v*` tags. The tag must match
+`package.json` exactly (for version `0.7.1`, use `v0.7.1`); a manual dispatch
+must also select that tag, not `master`. Merge the workflow before creating the
+first release tag so that the tagged commit contains it.
+
+The workflow lints, runs the extension-host tests, and packages one VSIX. Two
+independent jobs publish that same artifact to Visual Studio Marketplace and
+Open VSX. Configure repository secrets `VSCE_PAT` (permission to publish as
+`activitywatch` on Marketplace) and `OVSX_PAT` (permission to publish in the
+`activitywatch` Open VSX namespace). Do not put tokens in issues or commits.
+Missing tokens fail only the affected store job, with a named-secret message.
+If one store fails, fix its secret and rerun failed jobs; already-published
+versions are skipped on retry. Successful packaging is not proof of store
+publication: check both publish jobs and both store listings.
+
 ## Commands
 
 #### Reload ActivityWatch
