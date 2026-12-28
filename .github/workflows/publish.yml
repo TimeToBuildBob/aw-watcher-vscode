@@ -48,6 +48,8 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     # Both stores trust this workflow file (see README), so there is no token to store.
+    # They trust it only in this environment, which only `v*` tags may use.
+    environment: stores
     permissions:
       contents: read
       id-token: write
